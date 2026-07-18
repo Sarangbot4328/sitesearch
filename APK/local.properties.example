@@ -1,0 +1,3 @@
+## 로컬 빌드용 (GitHub Actions에서는 사용 안 함)
+## Android SDK 경로를 본인 PC에 맞게 수정하세요.
+sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
