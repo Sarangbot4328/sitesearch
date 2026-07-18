@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -73,7 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.majorlink.sitelink.data.SettingsStore
 import com.majorlink.sitelink.model.SiteLink
+
 
 private val rankColors = listOf(
     Color(0xFFF97316), // 1
@@ -117,7 +121,9 @@ fun SiteLinkApp(vm: SiteLinkViewModel = viewModel()) {
                             Text(
                                 "최신 주소 모음 · ${vm.currentVersionLabel()}",
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -125,7 +131,12 @@ fun SiteLinkApp(vm: SiteLinkViewModel = viewModel()) {
                         IconButton(onClick = { vm.refresh() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "새로고침")
                         }
+                        // 오른쪽 상단 설정 — 메이저링크 주소 변경
+                        IconButton(onClick = { vm.openSettings() }) {
+                            Icon(Icons.Default.Settings, contentDescription = "설정")
+                        }
                     },
+
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         titleContentColor = MaterialTheme.colorScheme.onBackground,
@@ -180,6 +191,20 @@ fun SiteLinkApp(vm: SiteLinkViewModel = viewModel()) {
                     }
                 }
 
+                // 설정: 메이저링크 주소 변경
+                if (state.showSettings) {
+                    SettingsDialog(
+                        draftUrl = state.settingsUrlDraft,
+                        currentUrl = state.sourceUrl,
+                        defaultUrl = SettingsStore.DEFAULT_SOURCE_URL,
+                        error = state.settingsError,
+                        onDraftChange = vm::setSettingsUrlDraft,
+                        onSave = vm::saveSourceUrl,
+                        onReset = vm::resetSourceUrl,
+                        onDismiss = vm::closeSettings
+                    )
+                }
+
                 // 업데이트 다이얼로그
                 state.updateInfo?.let { info ->
                     UpdateDialog(
@@ -193,6 +218,72 @@ fun SiteLinkApp(vm: SiteLinkViewModel = viewModel()) {
             }
         }
     }
+}
+
+@Composable
+private fun SettingsDialog(
+    draftUrl: String,
+    currentUrl: String,
+    defaultUrl: String,
+    error: String?,
+    onDraftChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+        title = { Text("설정") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "메이저링크 사이트 주소가 바뀌면 아래에 새 주소를 넣고 저장하세요.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "현재: $currentUrl",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                OutlinedTextField(
+                    value = draftUrl,
+                    onValueChange = onDraftChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("메이저링크 주소") },
+                    placeholder = { Text("https://majorlink2.com") },
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = {
+                        if (error != null) {
+                            Text(error, color = MaterialTheme.colorScheme.error)
+                        } else {
+                            Text("예: https://majorlink3.com 또는 majorlink3.com")
+                        }
+                    }
+                )
+                OutlinedButton(
+                    onClick = onReset,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("기본 주소로 복원 ($defaultUrl)")
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSave) {
+                Text("저장 후 불러오기")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        }
+    )
 }
 
 @Composable

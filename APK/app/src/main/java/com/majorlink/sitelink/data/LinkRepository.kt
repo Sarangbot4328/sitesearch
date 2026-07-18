@@ -11,9 +11,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.util.concurrent.TimeUnit
 
-class LinkRepository(
-    private val sourceUrl: String = BuildConfig.SOURCE_URL
-) {
+class LinkRepository {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -35,13 +33,15 @@ class LinkRepository(
         "신발", "헬스", "식물", "호텔카지노"
     )
 
-    suspend fun fetchCategories(): Result<List<LinkCategory>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val html = downloadHtml(sourceUrl)
-            val parsed = parseCategories(html)
-            parsed.ifEmpty { fallbackCategories() }
+    suspend fun fetchCategories(sourceUrl: String): Result<List<LinkCategory>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = SettingsStore.normalizeUrl(sourceUrl)
+                val html = downloadHtml(url)
+                val parsed = parseCategories(html, url)
+                parsed.ifEmpty { fallbackCategories(url) }
+            }
         }
-    }
 
     private fun downloadHtml(url: String): String {
         val request = Request.Builder()
@@ -58,16 +58,16 @@ class LinkRepository(
         }
     }
 
-    fun parseCategories(html: String): List<LinkCategory> {
-        val doc = Jsoup.parse(html, sourceUrl)
+    fun parseCategories(html: String, baseUrl: String = BuildConfig.SOURCE_URL): List<LinkCategory> {
+        val doc = Jsoup.parse(html, baseUrl)
         val result = linkedMapOf<String, MutableList<SiteLink>>()
 
         // 전략 A: rank 이미지 근처 링크를 카테고리 제목과 매칭
-        parseByRankBlocks(doc, result)
+        parseByRankBlocks(doc, result, baseUrl)
 
         // 전략 B: 카테고리 텍스트 기준으로 섹션 슬라이스
         if (result.values.sumOf { it.size } < 10) {
-            parseByTextSections(html, result)
+            parseByTextSections(html, result, baseUrl)
         }
 
         // 전략 C: 상단 배너 추천
@@ -81,7 +81,7 @@ class LinkRepository(
             val all = doc.select("a[href]").mapNotNull { a ->
                 val name = cleanName(a)
                 val url = cleanUrl(a.attr("abs:href").ifBlank { a.attr("href") })
-                if (name.isBlank() || !isValidExternalUrl(url)) null
+                if (name.isBlank() || !isValidExternalUrl(url, baseUrl)) null
                 else SiteLink(name, url)
             }.distinctBy { it.name to it.url }
             if (all.isNotEmpty()) result["전체 링크"] = all.toMutableList()
@@ -99,7 +99,8 @@ class LinkRepository(
 
     private fun parseByRankBlocks(
         doc: org.jsoup.nodes.Document,
-        out: MutableMap<String, MutableList<SiteLink>>
+        out: MutableMap<String, MutableList<SiteLink>>,
+        baseUrl: String
     ) {
         // rank_N.png 를 포함한 a 태그 수집 후, 앞쪽 텍스트에서 카테고리 추론
         val rankAnchors = doc.select("a[href]").filter { a ->
@@ -124,7 +125,7 @@ class LinkRepository(
                 val name = cleanName(el)
                 val hasRank = el.select("img[src*=rank_]").isNotEmpty() ||
                     el.html().contains("rank_")
-                if (hasRank && name.isNotBlank() && isValidExternalUrl(href)) {
+                if (hasRank && name.isNotBlank() && isValidExternalUrl(href, baseUrl)) {
                     val cat = currentCategory ?: "기타"
                     val list = out.getOrPut(cat) { mutableListOf() }
                     val rank = extractRank(el) ?: (list.size + 1)
@@ -138,8 +139,7 @@ class LinkRepository(
 
         // rank 전용 링크가 카테고리 없이 모였다면 근처 헤딩 재스캔
         if (out.isEmpty() && rankAnchors.isNotEmpty()) {
-            // 전체 문서 HTML 문자열 위치 기반
-            parseByTextSections(doc.html(), out)
+            parseByTextSections(doc.html(), out, baseUrl)
         }
     }
 
@@ -152,7 +152,8 @@ class LinkRepository(
 
     private fun parseByTextSections(
         html: String,
-        out: MutableMap<String, MutableList<SiteLink>>
+        out: MutableMap<String, MutableList<SiteLink>>,
+        baseUrl: String
     ) {
         for (i in knownCategories.indices) {
             val title = knownCategories[i]
@@ -164,7 +165,7 @@ class LinkRepository(
             }
             val end = endCandidates.minOrNull() ?: (start + 6000).coerceAtMost(html.length)
             val section = html.substring(start, end)
-            val frag = Jsoup.parseBodyFragment(section, sourceUrl)
+            val frag = Jsoup.parseBodyFragment(section, baseUrl)
             val links = mutableListOf<SiteLink>()
             var rank = 0
             for (a in frag.select("a[href]")) {
@@ -172,7 +173,7 @@ class LinkRepository(
                 val url = cleanUrl(a.attr("abs:href").ifBlank { a.attr("href") })
                 if (name.isBlank() || name == title) continue
                 if (name.contains("준비중")) continue
-                if (!isValidExternalUrl(url)) continue
+                if (!isValidExternalUrl(url, baseUrl)) continue
                 rank++
                 links += SiteLink(name, url, rank)
                 if (rank >= 15) break
@@ -195,7 +196,7 @@ class LinkRepository(
             val name = img.attr("alt").trim().ifBlank { a.attr("title") }.trim()
             val url = cleanUrl(a.attr("abs:href").ifBlank { a.attr("href") })
             if (name.isBlank() || name.contains("배너") || name.contains("문의")) return@forEachIndexed
-            if (!isValidExternalUrl(url)) return@forEachIndexed
+            if (!isValidExternalUrl(url, doc.baseUri())) return@forEachIndexed
             list += SiteLink(name, url, index + 1)
         }
         return list.distinctBy { it.name to it.url }.take(40)
@@ -236,11 +237,23 @@ class LinkRepository(
         return u.trim()
     }
 
-    private fun isValidExternalUrl(url: String): Boolean {
+    private fun isValidExternalUrl(url: String, baseUrl: String = ""): Boolean {
         if (url.isBlank() || url == "/" || url == "#") return false
         if (url.startsWith("javascript:", ignoreCase = true)) return false
         val lower = url.lowercase()
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        // 원본(모음) 사이트 내부 링크 제외
+        val baseHost = try {
+            java.net.URI(baseUrl).host?.lowercase()?.removePrefix("www.")
+        } catch (_: Exception) {
+            null
+        }
+        if (!baseHost.isNullOrBlank() && lower.contains(baseHost)) {
+            if (lower.contains("/view/") ||
+                lower.contains("/uploads/") ||
+                lower.matches(Regex("""https?://(www\.)?${Regex.escape(baseHost)}/?"""))
+            ) return false
+        }
         if (lower.contains("majorlink2.com")) {
             if (lower.contains("/view/") ||
                 lower.contains("/uploads/") ||
@@ -250,7 +263,7 @@ class LinkRepository(
         return true
     }
 
-    private fun fallbackCategories(): List<LinkCategory> = listOf(
+    private fun fallbackCategories(sourceUrl: String): List<LinkCategory> = listOf(
         LinkCategory(
             "안내",
             listOf(SiteLink("원본 사이트 열기", sourceUrl, 1))

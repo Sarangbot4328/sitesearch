@@ -56,6 +56,8 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
                 keyAlias = System.getenv("KEY_ALIAS") ?: "sitelink"
                 keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+                // Python/OpenSSL 로 만든 PKCS12 키스토어용
+                storeType = "PKCS12"
             }
         }
     }
